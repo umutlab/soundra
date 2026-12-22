@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Soundra
+Comment=Soundboard
+Comment[tr]=Ses paneli
+Exec=soundra
+Icon=soundra
+Categories=AudioVideo;Audio;

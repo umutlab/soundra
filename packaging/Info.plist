@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>CFBundleName</key><string>Soundra</string>
+    <key>CFBundleIdentifier</key><string>io.github.umutlab.soundra</string>
+    <key>CFBundleExecutable</key><string>soundra</string>
+    <key>CFBundleIconFile</key><string>soundra</string>
+    <key>CFBundlePackageType</key><string>APPL</string>
+    <key>CFBundleShortVersionString</key><string>@VERSION@</string>
+    <key>CFBundleVersion</key><string>@VERSION@</string>
+    <key>NSHighResolutionCapable</key><true/>
+    <key>NSMicrophoneUsageDescription</key>
+    <string>Soundra mixes your microphone into the virtual microphone you select.</string>
+</dict>
+</plist>
