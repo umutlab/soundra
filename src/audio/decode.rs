@@ -127,12 +127,12 @@ pub fn to_stereo(samples: &[f32], channels: usize, out: &mut Vec<Frame>) {
     match channels {
         0 => {}
         1 => out.extend(samples.iter().map(|&s| [s, s])),
-        2 => out.extend(samples.chunks_exact(2).map(|f| [f[0], f[1]])),
+        2 => out.extend(samples.as_chunks::<2>().0),
         3 | 5.. => out.extend(samples.chunks_exact(channels).map(|f| {
             let centre = f[2] * std::f32::consts::FRAC_1_SQRT_2;
             [f[0] + centre, f[1] + centre]
         })),
-        4 => out.extend(samples.chunks_exact(4).map(|f| [f[0], f[1]])),
+        4 => out.extend(samples.as_chunks::<4>().0.iter().map(|f| [f[0], f[1]])),
     }
 }
 
