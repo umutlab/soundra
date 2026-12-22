@@ -60,7 +60,9 @@ pub struct Voice {
 impl Voice {
     pub fn new(rx: Consumer<Frame>, control: Arc<PlayControl>, progress: Arc<VoiceProgress>) -> Self {
         let gain = control.gain.get();
-        Self { rx, control, progress, gain, fade: 1.0, started: false }
+        // A sound that starts paused (seeking while paused) must stay silent.
+        let fade = if control.paused.load(Relaxed) { 0.0 } else { 1.0 };
+        Self { rx, control, progress, gain, fade, started: false }
     }
 
     /// Adds this voice to `out`. Returns false once it is over.
@@ -308,6 +310,23 @@ mod tests {
         c.paused.store(false, Relaxed);
         assert!(render(&mut r, 1000)[900][0] > 0.49);
         assert!(!p.finished.load(Relaxed));
+    }
+
+    #[test]
+    fn a_sound_started_paused_is_silent() {
+        let mut r = rig();
+        let control = Arc::new(PlayControl {
+            stop: AtomicBool::new(false),
+            paused: AtomicBool::new(true),
+            gain: Arc::new(AtomicF32::new(1.0)),
+        });
+        let (mut tx, rx) = RingBuffer::new(2000);
+        while tx.push([0.5; 2]).is_ok() {}
+        let voice = Voice::new(rx, control.clone(), Arc::default());
+        assert!(r.tx.push(MixerCommand::Play(voice)).is_ok());
+        assert!(render(&mut r, 500).iter().all(|f| *f == [0.0; 2]));
+        control.paused.store(false, Relaxed);
+        assert!(render(&mut r, 1000)[900][0] > 0.49);
     }
 
     #[test]
