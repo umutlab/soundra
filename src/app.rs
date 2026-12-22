@@ -454,8 +454,11 @@ impl App {
                     row.set_selected(self.selected == Some(id));
                     row.col(|ui| {
                         if is_playing {
-                            ui.add_space(6.0);
-                            ui.label(RichText::new("▶").color(theme::AMBER));
+                            // Painted, because not every font has a play symbol.
+                            let c = ui.max_rect().center();
+                            let corners = [vec2(-4.0, -6.0), vec2(6.0, 0.0), vec2(-4.0, 6.0)].map(|d| c + d);
+                            let fill = egui::Shape::convex_polygon(corners.to_vec(), theme::AMBER, egui::Stroke::NONE);
+                            ui.painter().add(fill);
                         }
                     });
                     row.col(|ui| {

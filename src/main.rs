@@ -40,7 +40,7 @@ fn main() {
     let mut viewport = egui::ViewportBuilder::default()
         .with_title("Soundra")
         .with_app_id("soundra")
-        .with_inner_size([840.0, 640.0])
+        .with_inner_size([840.0, 680.0])
         .with_min_inner_size([560.0, 380.0])
         .with_drag_and_drop(true);
     if let Ok(icon) = eframe::icon_data::from_png_bytes(include_bytes!("../assets/icon.png")) {
