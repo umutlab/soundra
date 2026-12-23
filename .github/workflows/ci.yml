@@ -115,4 +115,9 @@ jobs:
         run: |
           (cd dist && sha256sum * > SHA256SUMS.txt)
           test "v$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)" = "$GITHUB_REF_NAME"
-          gh release create "$GITHUB_REF_NAME" dist/* --verify-tag --title "Soundra ${GITHUB_REF_NAME#v}" --notes-file docs/release-notes.md
+          # The release may already exist when the tag was made on GitHub. It only
+          # becomes the latest one once all files are attached.
+          gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1 ||
+            gh release create "$GITHUB_REF_NAME" --verify-tag --prerelease --title "Soundra ${GITHUB_REF_NAME#v}"
+          gh release upload "$GITHUB_REF_NAME" dist/* --clobber
+          gh release edit "$GITHUB_REF_NAME" --prerelease=false --latest --notes-file docs/release-notes.md
