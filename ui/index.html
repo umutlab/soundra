@@ -1,0 +1,113 @@
+<!doctype html>
+<html lang="tr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Soundra</title>
+  <link rel="stylesheet" href="style.css">
+  <script src="app.js" defer></script>
+</head>
+<body>
+  <main>
+    <header>
+      <h1>Soundra</h1>
+      <input id="search" type="search" placeholder="Ses ara" aria-label="Ses ara" autocomplete="off">
+      <button id="add" class="primary" type="button">Ses ekle</button>
+    </header>
+
+    <nav id="filters" aria-label="Kategoriler"></nav>
+
+    <div id="pads"></div>
+
+    <section id="empty" hidden>
+      <h2 id="empty-title"></h2>
+      <p id="empty-text"></p>
+      <button id="empty-add" class="primary" type="button">Ses ekle</button>
+    </section>
+  </main>
+
+  <aside aria-label="Ses ayarları">
+    <section id="link" data-state="off">
+      <p id="link-title" role="status"></p>
+      <p id="link-text"></p>
+      <button id="link-action" type="button"></button>
+    </section>
+
+    <section class="strip">
+      <label for="send">Karşıya giden</label><output id="send-value" for="send"></output>
+      <input id="send" type="range" min="0" max="200" step="1">
+      <div class="meter" id="send-meter" aria-hidden="true"><i></i></div>
+    </section>
+
+    <section class="strip">
+      <label for="monitor">Benim duyduğum</label><output id="monitor-value" for="monitor"></output>
+      <input id="monitor" type="range" min="0" max="200" step="1">
+      <p id="monitor-error" class="error" role="alert" hidden></p>
+    </section>
+
+    <section class="strip">
+      <label for="mic">Mikrofonum</label><output id="mic-value" for="mic"></output>
+      <input id="mic" type="range" min="0" max="200" step="1">
+      <div class="meter" id="mic-meter" aria-hidden="true"><i></i></div>
+    </section>
+
+    <section class="options">
+      <label class="check"><input id="duck" type="checkbox"> Ses çalarken mikrofonumu kıs</label>
+      <label class="check"><input id="alone" type="checkbox"> Aynı anda tek ses çal</label>
+      <label for="output">Sesleri duyduğum aygıt</label>
+      <select id="output"></select>
+      <span id="stop-key-label">Durdurma kısayolu</span>
+      <button id="stop-key" class="hotkey" type="button" aria-labelledby="stop-key-label stop-key"></button>
+    </section>
+
+    <button id="stop" type="button">Hepsini durdur</button>
+  </aside>
+
+  <dialog id="editor" aria-labelledby="editor-title">
+    <form method="dialog">
+      <h2 id="editor-title">Sesi düzenle</h2>
+      <label for="edit-name">Ad</label>
+      <input id="edit-name" maxlength="80" required autocomplete="off">
+      <label for="edit-category">Kategori</label>
+      <input id="edit-category" maxlength="80" list="categories" placeholder="Örneğin komik" autocomplete="off">
+      <datalist id="categories"></datalist>
+      <label for="edit-volume">Bu sesin seviyesi</label>
+      <div class="row">
+        <input id="edit-volume" type="range" min="0" max="200" step="1">
+        <output id="edit-volume-value" for="edit-volume"></output>
+        <button id="edit-preview" type="button">Sadece ben dinleyeyim</button>
+      </div>
+      <span id="edit-key-label">Kısayol</span>
+      <button id="edit-key" class="hotkey" type="button" aria-labelledby="edit-key-label edit-key"></button>
+      <label class="check"><input id="edit-favorite" type="checkbox"> Favorilere ekle</label>
+      <p id="edit-error" class="error" role="alert" hidden></p>
+      <div class="actions">
+        <button id="edit-delete" class="danger" type="button">Sesi sil</button>
+        <button value="cancel" type="submit" formnovalidate>Vazgeç</button>
+        <button id="edit-save" class="primary" type="submit" value="save">Kaydet</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="connect" aria-labelledby="connect-title">
+    <form method="dialog">
+      <h2 id="connect-title">Mikrofonu bağla</h2>
+      <p>Soundra, seçtiğin mikrofona bir ses efekti ekler. Discord ve WhatsApp’ta mikrofonunu değiştirmene gerek kalmaz.</p>
+      <label for="connect-mic">Konuşurken kullandığın mikrofon</label>
+      <select id="connect-mic"></select>
+      <p>Windows yönetici izni ister. Bağlanırken bilgisayarın sesi birkaç saniye kesilir, açık görüşmeler etkilenebilir.</p>
+      <label class="check"><input id="connect-unsigned" type="checkbox"> İmzasız ses efektlerine izin ver</label>
+      <p class="hint">Yalnızca bağlantı çalışmazsa işaretle. Windows’un ses motoru korumasını kapatır: yönetici izni almış başka programlar da imzasız efekt ekleyebilir, bazı korumalı içerikler çalmayabilir. Bağlantıyı kaldırınca eski haline döner.</p>
+      <p id="connect-error" class="error" role="alert" hidden></p>
+      <div class="actions">
+        <button id="connect-remove" class="danger" type="button">Bağlantıyı kaldır</button>
+        <button value="cancel" type="submit">Kapat</button>
+        <button id="connect-go" class="primary" type="button">Bağla</button>
+      </div>
+    </form>
+  </dialog>
+
+  <div id="drop" hidden><p>Sesleri eklemek için bırak</p></div>
+  <div id="toast" role="status" hidden></div>
+</body>
+</html>

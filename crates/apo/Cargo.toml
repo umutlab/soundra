@@ -1,0 +1,30 @@
+[package]
+name = "soundra-apo"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+soundra-shared = { path = "../shared" }
+windows-core = "0.62"
+
+[dependencies.windows]
+version = "0.62"
+features = [
+    "Win32_Foundation",
+    "Win32_Media_Audio",
+    "Win32_Media_Audio_Apo",
+    "Win32_Media_Multimedia",
+    "Win32_Security",
+    "Win32_Security_Authorization",
+    "Win32_System_Com",
+    "Win32_System_Memory",
+    "Win32_System_Registry",
+    "Win32_UI_Shell_PropertiesSystem",
+]
+
+[lints]
+workspace = true
