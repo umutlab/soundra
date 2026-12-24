@@ -5,7 +5,7 @@
 //! value that is changed is saved first and put back on removal.
 
 use std::os::windows::process::CommandExt;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::{env, fs, io};
 
@@ -32,7 +32,7 @@ const UNINSTALL: &str = "--uninstall-effect";
 const ALLOW_UNSIGNED: &str = "--allow-unsigned";
 const UNPROTECTED: &str = "DisableProtectedAudioDG";
 
-// Property names, from PKEY_FX_* and PKEY_SFX_ProcessingModes_* in the Windows SDK.
+// Property names, from PKEY_FX_* and PKEY_*_ProcessingModes_* in the Windows SDK.
 macro_rules! fx {
     ($pid:literal) => {
         concat!("{d04e05a6-594b-4fb6-a80d-01af5eed7d1d},", $pid)
@@ -46,10 +46,37 @@ const ENDPOINT: &str = fx!("7");
 const STREAM_LIST: &str = fx!("13");
 const MODE_LIST: &str = fx!("14");
 const ENDPOINT_LIST: &str = fx!("15");
-const STREAM_MODES: &str = "{d3993a3f-99c2-4402-b5ec-a92a0367664b},5";
+const MODE_MODES: &str = "{d3993a3f-99c2-4402-b5ec-a92a0367664b},6";
+const ENDPOINT_MODES: &str = "{d3993a3f-99c2-4402-b5ec-a92a0367664b},7";
 const EFFECTS_OFF: &str = "{1da5d803-d492-4edd-8c23-e0c0ffee7f0e},5";
 const MODE_DEFAULT: &str = "{C18E2F7E-933D-4965-B7D1-1EEF228D2AF3}";
-const MODE_COMMUNICATIONS: &str = "{98951333-B9CD-48B1-A0A3-FF40682D73F7}";
+const MODE_RAW: &str = "{9E90EA20-B493-4FD1-A1A8-7E1361A956CF}";
+
+/// A place on the microphone where an effect can go.
+struct Slot {
+    single: &'static str,
+    list: &'static str,
+    modes: &'static str,
+    /// The processing modes our effect has to be listed for.
+    needed: &'static [&'static str],
+}
+
+/// Discord records in raw mode, where Windows skips stream effects. It does run
+/// mode effects that are listed for raw mode, and endpoint effects always.
+const SLOTS: [Slot; 2] = [
+    Slot {
+        single: MODE,
+        list: MODE_LIST,
+        modes: MODE_MODES,
+        needed: &[MODE_DEFAULT, MODE_RAW],
+    },
+    Slot {
+        single: ENDPOINT,
+        list: ENDPOINT_LIST,
+        modes: ENDPOINT_MODES,
+        needed: &[MODE_DEFAULT],
+    },
+];
 
 const REG_SZ: u32 = 1;
 const REG_DWORD: u32 = 4;
@@ -107,63 +134,75 @@ impl Value {
     }
 }
 
-/// Whether Windows will run our effect: a list, when present, overrides the single value.
-fn is_joined(get: impl Fn(&str) -> Option<Value>) -> bool {
-    match get(STREAM_LIST) {
-        Some(list) if !list.items().is_empty() => list.mentions(EFFECT_CLSID),
-        _ => get(STREAM).is_some_and(|v| v.mentions(EFFECT_CLSID)),
-    }
+/// The slot that our effect runs in. Windows was measured to use the single value
+/// even when a list is present, so ours has to be in each of the two that is filled.
+fn joined(get: impl Fn(&str) -> Option<Value>) -> Option<&'static Slot> {
+    SLOTS.iter().find(|slot| {
+        let mut filled = [slot.single, slot.list]
+            .into_iter()
+            .filter(|name| !effects(get(name)).is_empty())
+            .peekable();
+        filled.peek().is_some()
+            && filled.all(|name| get(name).is_some_and(|v| v.mentions(EFFECT_CLSID)))
+    })
 }
 
-/// Decides what to write so the effect joins the ones already on the microphone.
+fn effects(value: Option<Value>) -> Vec<String> {
+    let mut items = value.map(|v| v.items()).unwrap_or_default();
+    items.retain(|i| i != "{00000000-0000-0000-0000-000000000000}");
+    items
+}
+
+/// Decides what to write so the effect runs in every program.
 fn plan(get: impl Fn(&str) -> Option<Value>) -> Vec<(&'static str, Value)> {
-    let empty = "{00000000-0000-0000-0000-000000000000}";
-    let ids = |name: &str| -> Vec<String> {
-        let items = get(name).map(|v| v.items()).unwrap_or_default();
-        items.into_iter().filter(|i| i != empty).collect()
-    };
+    let ids = |name: &str| effects(get(name));
     let mut changes = Vec::new();
     if get(EFFECTS_OFF).is_some_and(|v| v.kind == REG_DWORD && v.bytes != [0; 4]) {
         changes.push((EFFECTS_OFF, Value::number(0)));
     }
     let any = |names: &[&str]| names.iter().any(|n| !ids(n).is_empty());
-    let has_list = any(&[STREAM_LIST, MODE_LIST, ENDPOINT_LIST]);
-    let has_modern = has_list || any(&[STREAM, MODE, ENDPOINT]);
-    let has_legacy = !has_modern && any(&[LEGACY_STREAM, LEGACY_MODE]);
 
-    if !is_joined(&get) {
-        if !has_list && !has_legacy && ids(STREAM).is_empty() {
-            changes.push((STREAM, Value::string(EFFECT_CLSID)));
-        } else {
-            // Lists take precedence over single values, so carry existing effects over.
-            let mut stream = ids(STREAM_LIST);
-            if stream.is_empty() {
-                stream = ids(if has_legacy { LEGACY_STREAM } else { STREAM });
-                stream.retain(|i| !i.eq_ignore_ascii_case(EFFECT_CLSID));
+    // Only one effect runs per slot, so take a free one. If there is none, the
+    // driver's mode effect makes way until the microphone is disconnected again;
+    // an endpoint effect often belongs to another program, which keeps working.
+    let already = joined(&get);
+    let slot = already.unwrap_or_else(|| {
+        let free = SLOTS.iter().find(|s| !any(&[s.single, s.list]));
+        free.unwrap_or(&SLOTS[0])
+    });
+    if already.is_none() {
+        let has_list = any(&[STREAM_LIST, MODE_LIST, ENDPOINT_LIST]);
+        let has_modern = has_list || any(&[STREAM, MODE, ENDPOINT]);
+        let has_legacy = !has_modern && any(&[LEGACY_STREAM, LEGACY_MODE]);
+        let mut list = ids(slot.list);
+        let needs_list = has_legacy || (has_list && ids(slot.single).is_empty());
+        if !needs_list {
+            changes.push((slot.single, Value::string(EFFECT_CLSID)));
+        }
+        if has_legacy {
+            // Older single values are ignored next to a list, so they move into lists.
+            let stream = ids(LEGACY_STREAM);
+            if !stream.is_empty() {
+                changes.push((STREAM_LIST, Value::list(&stream)));
             }
-            stream.push(EFFECT_CLSID.into());
-            changes.push((STREAM_LIST, Value::list(&stream)));
-            if !has_list {
-                let mode = ids(if has_legacy { LEGACY_MODE } else { MODE });
-                for (name, items) in [(MODE_LIST, mode), (ENDPOINT_LIST, ids(ENDPOINT))] {
-                    if !items.is_empty() {
-                        changes.push((name, Value::list(&items)));
-                    }
-                }
-            }
+            list = ids(LEGACY_MODE);
+        }
+        if needs_list || !list.is_empty() {
+            list.push(EFFECT_CLSID.into());
+            changes.push((slot.list, Value::list(&list)));
         }
     }
 
     // An effect only runs in the processing modes listed here.
-    let mut modes = ids(STREAM_MODES);
+    let mut modes = ids(slot.modes);
     let before = modes.len();
-    for mode in [MODE_DEFAULT, MODE_COMMUNICATIONS] {
+    for mode in slot.needed {
         if !modes.iter().any(|m| m.eq_ignore_ascii_case(mode)) {
-            modes.push(mode.into());
+            modes.push((*mode).into());
         }
     }
     if modes.len() != before {
-        changes.push((STREAM_MODES, Value::list(&modes)));
+        changes.push((slot.modes, Value::list(&modes)));
     }
     changes
 }
@@ -199,7 +238,7 @@ pub fn is_installed(microphone: &str) -> bool {
     is_guid(microphone)
         && HKLM
             .open_subkey(format!(r"{CAPTURE}\{microphone}\FxProperties"))
-            .is_ok_and(|key| is_joined(|name| read(&key, name)))
+            .is_ok_and(|key| joined(|name| read(&key, name)).is_some())
 }
 
 /// Whether Windows currently loads unsigned effects, whoever switched that on.
@@ -430,10 +469,7 @@ fn install(microphone: &str, user: &str, allow_unsigned: bool) -> Result<(), Fai
         return Err(Failure::MissingDll);
     }
     let folder = folder()?;
-    let dll = folder.join("soundra_apo.dll");
-    let backup_path = folder.join("backup.json");
     fs::create_dir_all(&folder).map_err(|_| Failure::Files)?;
-    let mut backup = load_backup(&backup_path)?;
 
     let fx_path = format!(r"{CAPTURE}\{microphone}\FxProperties");
     // Some microphones have no effects yet, and so no key for them.
@@ -445,12 +481,39 @@ fn install(microphone: &str, user: &str, allow_unsigned: bool) -> Result<(), Fai
             _ => Failure::Registry,
         })?
         .0;
-    let mut new: Vec<Change> = plan(|name| read(&fx, name))
+
+    // Audio is stopped so that an older DLL is not in use while it is replaced.
+    stop_audio();
+    let result = connect(&fx, &fx_path, user, allow_unsigned, &folder);
+    let started = start_audio();
+    result.and(started)
+}
+
+fn connect(
+    fx: &RegKey,
+    fx_path: &str,
+    user: &str,
+    allow_unsigned: bool,
+    folder: &Path,
+) -> Result<(), Failure> {
+    let dll = folder.join("soundra_apo.dll");
+    let backup_path = folder.join("backup.json");
+    let mut backup = load_backup(&backup_path)?;
+
+    // Start from the microphone's own settings: earlier versions of Soundra
+    // connected in a different place, and two connections would play sounds twice.
+    for change in backup.iter().rev().filter(|c| c.key == fx_path) {
+        restore(change).map_err(|_| Failure::Registry)?;
+    }
+    detach(fx_path).map_err(|_| Failure::Registry)?;
+    backup.retain(|c| c.key != fx_path);
+
+    let mut new: Vec<Change> = plan(|name| read(fx, name))
         .into_iter()
         .map(|(name, after)| Change {
-            key: fx_path.clone(),
+            key: fx_path.into(),
             name: name.into(),
-            before: read(&fx, name),
+            before: read(fx, name),
             after,
         })
         .collect();
@@ -479,8 +542,6 @@ fn install(microphone: &str, user: &str, allow_unsigned: bool) -> Result<(), Fai
     backup.extend(new.iter().cloned());
     save_backup(&backup_path, &backup)?;
 
-    // Audio is stopped so that an older DLL is not in use while it is replaced.
-    stop_audio();
     let result = place(&dll)
         .map_err(|_| Failure::Files)
         .and_then(|()| register(&dll.to_string_lossy(), user).map_err(|_| Failure::Registry))
@@ -497,8 +558,7 @@ fn install(microphone: &str, user: &str, allow_unsigned: bool) -> Result<(), Fai
             let _ = save_backup(&backup_path, &backup);
         }
     }
-    let started = start_audio();
-    result.and(started)
+    result
 }
 
 /// Writes the DLL unless it is already there. The audio engine can hold the old
@@ -523,22 +583,33 @@ fn place(dll: &PathBuf) -> io::Result<()> {
 fn detach_everywhere() -> io::Result<()> {
     let capture = HKLM.open_subkey(CAPTURE)?;
     for microphone in capture.enum_keys() {
-        let path = format!(r"{CAPTURE}\{}\FxProperties", microphone?);
-        let Ok(key) = HKLM.open_subkey(&path) else {
+        detach(&format!(r"{CAPTURE}\{}\FxProperties", microphone?))?;
+    }
+    Ok(())
+}
+
+fn detach(path: &str) -> io::Result<()> {
+    let Ok(key) = HKLM.open_subkey(path) else {
+        return Ok(());
+    };
+    for name in [
+        STREAM,
+        STREAM_LIST,
+        MODE,
+        MODE_LIST,
+        ENDPOINT,
+        ENDPOINT_LIST,
+    ] {
+        let Some(value) = read(&key, name).filter(|v| v.mentions(EFFECT_CLSID)) else {
             continue;
         };
-        for name in [STREAM, STREAM_LIST] {
-            let Some(value) = read(&key, name).filter(|v| v.mentions(EFFECT_CLSID)) else {
-                continue;
-            };
-            let mut rest = value.items();
-            rest.retain(|i| !i.eq_ignore_ascii_case(EFFECT_CLSID));
-            if rest.is_empty() {
-                HKLM.open_subkey_with_flags(&path, KEY_SET_VALUE)?
-                    .delete_value(name)?;
-            } else {
-                write(&path, name, &Value::list(&rest))?;
-            }
+        let mut rest = value.items();
+        rest.retain(|i| !i.eq_ignore_ascii_case(EFFECT_CLSID));
+        if rest.is_empty() {
+            HKLM.open_subkey_with_flags(path, KEY_SET_VALUE)?
+                .delete_value(name)?;
+        } else {
+            write(path, name, &Value::list(&rest))?;
         }
     }
     Ok(())
@@ -642,53 +713,65 @@ mod tests {
     }
 
     #[test]
-    fn free_slot_leaves_vendor_effects_alone() {
-        // The layout found on a Realtek microphone.
+    fn a_free_slot_is_used_and_other_effects_stay() {
         let plan = planned(&[
-            (MODE, Value::string("{A}")),
-            (ENDPOINT, Value::string("{B}")),
-            (STREAM_MODES, Value::string(MODE_DEFAULT)),
+            (STREAM, Value::string("{S}")),
+            (ENDPOINT, Value::string("{E}")),
         ]);
-        assert_eq!(plan[STREAM], [EFFECT_CLSID]);
-        assert_eq!(plan[STREAM_MODES], [MODE_DEFAULT, MODE_COMMUNICATIONS]);
+        assert_eq!(plan[MODE], [EFFECT_CLSID]);
+        assert_eq!(plan[MODE_MODES], [MODE_DEFAULT, MODE_RAW]);
+        assert_eq!(plan.len(), 2);
+
+        let plan = planned(&[(MODE, Value::string("{M}"))]);
+        assert_eq!(plan[ENDPOINT], [EFFECT_CLSID]);
+        assert_eq!(plan[ENDPOINT_MODES], [MODE_DEFAULT]);
+        assert_eq!(plan.len(), 2);
+    }
+
+    /// Found on a Realtek microphone with a voice changer: the endpoint effect stays.
+    #[test]
+    fn without_a_free_slot_only_the_drivers_mode_effect_makes_way() {
+        let plan = planned(&[
+            (LEGACY_MODE, Value::string("{old}")),
+            (MODE, Value::string("{Realtek}")),
+            (ENDPOINT, Value::string("{Changer}")),
+            (MODE_MODES, Value::list(&[MODE_DEFAULT, "{X}"])),
+        ]);
+        assert_eq!(plan[MODE], [EFFECT_CLSID]);
+        assert_eq!(plan[MODE_MODES], [MODE_DEFAULT, "{X}", MODE_RAW]);
         assert_eq!(plan.len(), 2);
     }
 
     #[test]
-    fn occupied_slot_keeps_every_vendor_effect() {
+    fn lists_are_extended_and_reinstall_changes_nothing() {
         let plan = planned(&[
-            (STREAM, Value::string("{S}")),
-            (MODE, Value::string("{M}")),
-            (ENDPOINT, Value::string("{E}")),
-            (STREAM_MODES, Value::list(&[MODE_DEFAULT])),
+            (MODE_LIST, Value::list(&["{M}"])),
+            (ENDPOINT_LIST, Value::list(&["{E}"])),
         ]);
-        assert_eq!(plan[STREAM_LIST], ["{S}", EFFECT_CLSID]);
-        assert_eq!(
-            (&plan[MODE_LIST][..], &plan[ENDPOINT_LIST][..]),
-            (&["{M}".into()][..], &["{E}".into()][..])
-        );
-        assert!(!plan.contains_key(STREAM));
+        assert_eq!(plan[MODE_LIST], ["{M}", EFFECT_CLSID]);
+        assert!(!plan.contains_key(MODE) && !plan.contains_key(ENDPOINT_LIST));
+
+        let ours = Value::string(&EFFECT_CLSID.to_lowercase());
+        let modes = Value::list(&[MODE_DEFAULT, MODE_RAW]);
+        assert!(planned(&[(MODE, ours), (MODE_MODES, modes)]).is_empty());
     }
 
     #[test]
-    fn existing_lists_are_extended_and_reinstall_changes_nothing() {
-        let plan = planned(&[
-            (STREAM_LIST, Value::list(&["{S}"])),
-            (STREAM_MODES, Value::list(&["{X}"])),
-        ]);
-        assert_eq!(plan[STREAM_LIST], ["{S}", EFFECT_CLSID]);
-        assert_eq!(
-            plan[STREAM_MODES],
-            ["{X}", MODE_DEFAULT, MODE_COMMUNICATIONS]
-        );
-        let ours = Value::string(&EFFECT_CLSID.to_lowercase());
-        let modes = Value::list(&[MODE_DEFAULT, MODE_COMMUNICATIONS]);
-        let installed = [(STREAM, ours), (STREAM_MODES, modes)];
-        assert!(planned(&installed).is_empty());
-
-        // A driver update that adds a list switches our single value off.
-        let updated = [&installed[..], &[(STREAM_LIST, Value::list(&["{S}"]))]].concat();
-        assert_eq!(planned(&updated)[STREAM_LIST], ["{S}", EFFECT_CLSID]);
+    fn only_places_that_reach_discord_count_as_connected() {
+        let has = |names: &'static [&'static str], others: &'static [&'static str]| {
+            joined(|name| {
+                let id = if names.contains(&name) {
+                    EFFECT_CLSID
+                } else {
+                    "{E}"
+                };
+                (names.contains(&name) || others.contains(&name)).then(|| Value::string(id))
+            })
+            .is_some()
+        };
+        assert!(has(&[MODE], &[ENDPOINT]) && has(&[ENDPOINT], &[MODE]));
+        // Raw recordings skip stream effects, and a list next to a single value is ignored.
+        assert!(!has(&[STREAM], &[]) && !has(&[ENDPOINT_LIST], &[ENDPOINT]));
     }
 
     #[test]
@@ -698,9 +781,9 @@ mod tests {
             (LEGACY_MODE, Value::string("{G}")),
             (EFFECTS_OFF, Value::number(1)),
         ]);
-        assert_eq!(plan[STREAM_LIST], ["{L}", EFFECT_CLSID]);
-        assert_eq!(plan[MODE_LIST], ["{G}"]);
-        assert!(plan.contains_key(EFFECTS_OFF));
+        assert_eq!(plan[STREAM_LIST], ["{L}"]);
+        assert_eq!(plan[MODE_LIST], ["{G}", EFFECT_CLSID]);
+        assert!(plan.contains_key(EFFECTS_OFF) && !plan.contains_key(MODE));
     }
 
     #[test]

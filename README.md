@@ -5,7 +5,9 @@ mikrofonunu kullanan diğer uygulamalardaki kişiler duysun. Sanal kablo gerekme
 
 ## Neler yapar
 
-- MP3, WAV, OGG, FLAC ve M4A dosyalarını sürükleyip bırakarak ekler.
+- MP3, WAV, OGG (WhatsApp ve Discord ses mesajları dahil), Opus, FLAC, M4A, AAC, WMA, AIFF,
+  CAF ve AMR dosyalarını sürükleyip bırakarak ekler. MP4, MOV, MKV, WebM, AVI ve 3GP
+  videoların sesini de alır.
 - Karşıya giden sesi, senin duyduğunu ve mikrofonunu ayrı ayrı ayarlar.
 - Her sese kendi seviyesini, kategorisini ve kısayolunu verir. Kısayollar oyundayken de çalışır.
 - İstersen ses çalarken mikrofonunu kısar.
@@ -35,11 +37,13 @@ gerekebilir.
 
 - Discord'da sesli kanaldan çıkıp yeniden katıl.
 - Discord'un gürültü engellemesini (Krisp) kapat; efekt seslerini gürültü sanabilir.
-- Mikrofonu özel (exclusive) ya da ham (raw) kipte açan programlarda efekt çalışmaz.
+- Mikrofonu özel (exclusive) kipte açan programlarda efekt çalışmaz.
+- Mikrofonda boş efekt yeri yoksa Soundra, sürücünün kendi efektinin (ör. Realtek gürültü
+  azaltma) yerine geçer. **Bağlantıyı kaldır** onu geri getirir.
 
 ## Derleme
 
-Rust ve Visual Studio C++ derleme araçları gerekir.
+Rust, CMake ve Visual Studio C++ derleme araçları gerekir.
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File build.ps1

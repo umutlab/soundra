@@ -132,7 +132,7 @@ function renderPads() {
   $("empty-title").textContent = sounds.length ? "Eşleşen ses yok" : "İlk sesini ekle";
   $("empty-text").textContent = sounds.length
     ? "Aramayı değiştir ya da başka bir kategori seç."
-    : "MP3, WAV, OGG, FLAC ya da M4A dosyalarını bu pencereye sürükle.";
+    : "MP3, OGG, WAV, M4A gibi ses dosyalarını ya da videoları bu pencereye sürükle.";
   $("empty-add").hidden = sounds.length > 0;
 }
 

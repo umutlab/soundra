@@ -2,15 +2,26 @@
 
 use std::fs::File;
 use std::path::Path;
+use std::sync::LazyLock;
 
 use symphonia::core::codecs::audio::AudioDecoderOptions;
+use symphonia::core::codecs::registry::CodecRegistry;
 use symphonia::core::errors::Error as SymphoniaError;
 use symphonia::core::formats::probe::Hint;
 use symphonia::core::formats::{FormatOptions, TrackType};
 use symphonia::core::io::MediaSourceStream;
 use symphonia::core::meta::MetadataOptions;
+use symphonia_adapter_libopus::OpusDecoder;
 
-pub const EXTENSIONS: [&str; 6] = ["mp3", "wav", "ogg", "flac", "m4a", "aac"];
+use crate::windows_media;
+
+/// Sound files, then videos whose sound can be used.
+#[rustfmt::skip]
+pub const EXTENSIONS: [&str; 36] = [
+    "mp3", "mp2", "mp1", "mpga", "wav", "wave", "ogg", "oga", "opus", "flac", "m4a", "m4b",
+    "m4r", "aac", "aif", "aiff", "aifc", "caf", "wma", "asf", "amr", "ac3", "ec3", "mka", "weba",
+    "mp4", "m4v", "mov", "webm", "mkv", "avi", "wmv", "3gp", "3g2", "3gpp", "ogx",
+];
 const MAX_FILE_BYTES: u64 = 200 * 1024 * 1024;
 const MAX_SECONDS: usize = 10 * 60;
 /// Bounds memory even for files that claim a very high sample rate.
@@ -54,6 +65,68 @@ pub enum DecodeError {
     Empty,
 }
 
+/// Gathers decoded blocks into one stereo clip, within the limits above.
+#[derive(Default)]
+pub(crate) struct Collector {
+    frames: Vec<[f32; 2]>,
+    rate: u32,
+    failure: Option<DecodeError>,
+}
+
+impl Collector {
+    /// Returns false once there is no point in decoding further.
+    pub(crate) fn push(&mut self, interleaved: &[f32], channels: usize, rate: u32) -> bool {
+        if channels == 0 || !(4_000..=384_000).contains(&rate) {
+            self.failure = Some(DecodeError::Unsupported);
+            return false;
+        }
+        if self.rate == 0 {
+            self.rate = rate;
+        } else if self.rate != rate {
+            return false;
+        }
+        let clean = |s: f32| {
+            if s.is_finite() {
+                s.clamp(-1.0, 1.0)
+            } else {
+                0.0
+            }
+        };
+        self.frames.extend(
+            interleaved
+                .chunks_exact(channels)
+                .map(|f| [clean(f[0]), clean(f[channels.min(2) - 1])]),
+        );
+        if self.frames.len() > MAX_FRAMES.min(MAX_SECONDS * rate as usize) {
+            self.failure = Some(DecodeError::TooLong);
+            return false;
+        }
+        true
+    }
+
+    pub(crate) fn finish(mut self) -> Result<Clip, DecodeError> {
+        if let Some(failure) = self.failure {
+            return Err(failure);
+        }
+        if self.frames.is_empty() {
+            return Err(DecodeError::Empty);
+        }
+        self.frames.shrink_to_fit();
+        Ok(Clip {
+            frames: self.frames,
+            rate: self.rate,
+        })
+    }
+}
+
+static CODECS: LazyLock<CodecRegistry> = LazyLock::new(|| {
+    let mut codecs = CodecRegistry::new();
+    symphonia::default::register_enabled_codecs(&mut codecs);
+    // Voice messages from WhatsApp, Telegram and Discord are Opus.
+    codecs.register_audio_decoder::<OpusDecoder>();
+    codecs
+});
+
 pub fn decode(path: &Path) -> Result<Clip, DecodeError> {
     let file = File::open(path)?;
     let info = file.metadata()?;
@@ -63,7 +136,18 @@ pub fn decode(path: &Path) -> Result<Clip, DecodeError> {
     if info.len() > MAX_FILE_BYTES {
         return Err(DecodeError::TooBig);
     }
+    match decode_portable(path, file) {
+        // Windows knows formats that the built-in decoders do not.
+        Err(first @ (DecodeError::Unsupported | DecodeError::Empty)) => windows_media::decode(path)
+            .map_err(|second| match second {
+                DecodeError::TooLong => second,
+                _ => first,
+            }),
+        result => result,
+    }
+}
 
+fn decode_portable(path: &Path, file: File) -> Result<Clip, DecodeError> {
     let mut hint = Hint::new();
     if let Some(ext) = path.extension().and_then(|e| e.to_str()) {
         hint.with_extension(ext);
@@ -86,12 +170,11 @@ pub fn decode(path: &Path) -> Result<Clip, DecodeError> {
         .as_ref()
         .and_then(|p| p.audio())
         .ok_or(DecodeError::Unsupported)?;
-    let mut decoder = symphonia::default::get_codecs()
+    let mut decoder = CODECS
         .make_audio_decoder(params, &AudioDecoderOptions::default())
         .map_err(|_| DecodeError::Unsupported)?;
 
-    let mut frames: Vec<[f32; 2]> = Vec::new();
-    let mut rate = 0;
+    let mut collector = Collector::default();
     let mut block: Vec<f32> = Vec::new();
     // A truncated file ends with an error; keep what was decoded before it.
     while let Ok(Some(packet)) = format.next_packet() {
@@ -103,36 +186,13 @@ pub fn decode(path: &Path) -> Result<Clip, DecodeError> {
             Err(SymphoniaError::DecodeError(_) | SymphoniaError::IoError(_)) => continue,
             Err(_) => break,
         };
-        let channels = audio.spec().channels().count();
-        let block_rate = audio.spec().rate();
-        if channels == 0 || !(4_000..=384_000).contains(&block_rate) {
-            return Err(DecodeError::Unsupported);
-        }
-        if rate == 0 {
-            rate = block_rate;
-        } else if rate != block_rate {
+        let (channels, rate) = (audio.spec().channels().count(), audio.spec().rate());
+        audio.copy_to_vec_interleaved(&mut block);
+        if !collector.push(&block, channels, rate) {
             break;
         }
-        audio.copy_to_vec_interleaved(&mut block);
-        frames.extend(block.chunks_exact(channels).map(|f| {
-            let clean = |s: f32| {
-                if s.is_finite() {
-                    s.clamp(-1.0, 1.0)
-                } else {
-                    0.0
-                }
-            };
-            [clean(f[0]), clean(f[channels.min(2) - 1])]
-        }));
-        if frames.len() > MAX_FRAMES.min(MAX_SECONDS * rate as usize) {
-            return Err(DecodeError::TooLong);
-        }
     }
-    if frames.is_empty() {
-        return Err(DecodeError::Empty);
-    }
-    frames.shrink_to_fit();
-    Ok(Clip { frames, rate })
+    collector.finish()
 }
 
 #[cfg(test)]
@@ -174,6 +234,38 @@ pub(crate) mod tests {
         let clip = decode(&path).unwrap();
         assert_eq!(clip.frames.len(), 480);
         assert!((clip.frames[5][1] + 0.5).abs() < 1e-3);
+    }
+
+    fn tone(clip: &Clip, hz: f64) -> f64 {
+        let step = hz * std::f64::consts::TAU / f64::from(clip.rate);
+        let (s, c) = clip
+            .frames
+            .iter()
+            .enumerate()
+            .fold((0.0, 0.0), |a, (i, f)| {
+                let (sin, cos) = (i as f64 * step).sin_cos();
+                (a.0 + f64::from(f[0]) * sin, a.1 + f64::from(f[0]) * cos)
+            });
+        2.0 * f64::hypot(s, c) / clip.frames.len() as f64
+    }
+
+    /// WhatsApp and Discord voice messages are Opus inside a `.ogg` file.
+    #[test]
+    fn decodes_opus_voice_messages() {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data/voice.ogg");
+        let clip = decode(&path).unwrap();
+        assert!((clip.seconds() - 0.3).abs() < 0.03, "{}", clip.seconds());
+        assert!((tone(&clip, 440.0) - 0.3).abs() < 0.03);
+    }
+
+    #[test]
+    fn windows_decoder_reads_the_same_sound() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("ses ğüş.wav");
+        std::fs::write(&path, wav(44_100, 2, &[16_384, -16_384].repeat(4410))).unwrap();
+        let clip = windows_media::decode(&path).unwrap();
+        assert_eq!((clip.rate, clip.frames.len()), (44_100, 4410));
+        assert!((clip.frames[9][0] - 0.5).abs() < 1e-3 && (clip.frames[9][1] + 0.5).abs() < 1e-3);
     }
 
     #[test]
