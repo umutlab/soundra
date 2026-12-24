@@ -13,6 +13,11 @@ mikrofonunu kullanan diğer uygulamalardaki kişiler duysun. Sanal kablo gerekme
 - İstersen ses çalarken mikrofonunu kısar.
 - Sesleri bilgisayarında tutar. Hesap, internet bağlantısı ve veri toplama yoktur.
 
+## İndirme
+
+[Son sürümü indir](https://github.com/umutlab/soundra/releases/latest): `soundra.exe` tek dosyadır,
+kurulum istemez. Windows 11'de denendi.
+
 ## Nasıl çalışır
 
 Soundra, seçtiğin mikrofona küçük bir ses efekti (APO) ekler. Windows mikrofon sesini
@@ -50,5 +55,3 @@ powershell -ExecutionPolicy Bypass -File build.ps1
 ```
 
 Program `target\release\soundra.exe` olarak oluşur. Testler için `cargo test --workspace`.
-
-Tasarım kararları: [docs/superpowers/specs/2026-12-23-soundra-design.md](docs/superpowers/specs/2026-12-23-soundra-design.md)
