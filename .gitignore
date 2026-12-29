@@ -1,4 +1,5 @@
-/target
-/app/gen
+/build
+bin/
+obj/
 *.log
 .claude/

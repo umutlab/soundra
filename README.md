@@ -15,8 +15,14 @@ mikrofonunu kullanan diğer uygulamalardaki kişiler duysun. Sanal kablo gerekme
 
 ## İndirme
 
-[Son sürümü indir](https://github.com/umutlab/soundra/releases/latest): `soundra.exe` tek dosyadır,
-kurulum istemez. Windows 11'de denendi.
+[Son sürümü indir](https://github.com/umutlab/soundra/releases/latest): `Soundra-Setup.exe` dosyasını
+çalıştır. Kurulum yönetici izni ister. Windows 11'de denendi.
+
+Kaldırmak için Windows'un **Yüklü uygulamalar** listesini kullan. Kaldırıcı önce mikrofon ayarlarını
+eski haline döndürür, seslerini silmeden önce sorar.
+
+0.1 sürümünden geçiyorsan seslerin ve mikrofon bağlantın olduğu gibi çalışır. Eski `soundra.exe`
+dosyasını silebilirsin.
 
 ## Nasıl çalışır
 
@@ -26,7 +32,7 @@ mikrofon değiştirmen gerekmez. Soundra kapalıyken mikrofonun sesi aynen geçe
 
 Bağlamak için **Mikrofonu bağla** düğmesine bas. Yönetici izni gerekir ve bilgisayarın
 sesi birkaç saniye kesilir. Aynı pencereden bağlantıyı kaldırınca değişen ayarlar eski
-haline döner. Programı silmeden önce bağlantıyı kaldır.
+haline döner.
 
 ### İmzasız efektlere izin
 
@@ -48,10 +54,13 @@ gerekebilir.
 
 ## Derleme
 
-Rust, CMake ve Visual Studio C++ derleme araçları gerekir.
+.NET 10 SDK, Visual Studio C++ derleme araçları ve [Inno Setup 6](https://jrsoftware.org/isdl.php) gerekir.
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File build.ps1
 ```
 
-Program `target\release\soundra.exe` olarak oluşur. Testler için `cargo test --workspace`.
+Testleri çalıştırır ve `build\Soundra-Setup.exe` dosyasını oluşturur. Program `src/Soundra` (C#),
+mikrofon efekti `src/Effect` (C++), arayüz `ui` klasöründedir.
+
+Kullanılan yazılımların lisansları: [setup/licenses.txt](setup/licenses.txt).

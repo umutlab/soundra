@@ -1,0 +1,8 @@
+<Project>
+  <!-- WebView2 also brings its WPF half, which does not belong in a Windows Forms program. -->
+  <Target Name="WithoutWpf" AfterTargets="ResolvePackageAssets" BeforeTargets="ResolveAssemblyReferences">
+    <ItemGroup>
+      <Reference Remove="@(Reference)" Condition="'%(Filename)' == 'Microsoft.Web.WebView2.Wpf'" />
+    </ItemGroup>
+  </Target>
+</Project>

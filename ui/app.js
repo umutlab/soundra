@@ -1,7 +1,24 @@
 "use strict";
 
-const { invoke } = window.__TAURI__.core;
-const { listen } = window.__TAURI__.event;
+/* ---- the program behind the page (MainWindow.cs) ---- */
+
+const waiting = new Map();
+let lastRequest = 0;
+/** Runs a command in the program. `files` are dropped ones, whose location only the program may see. */
+function invoke(command, args = {}, files = []) {
+  return new Promise((resolve, reject) => {
+    const id = ++lastRequest;
+    waiting.set(id, { resolve, reject });
+    chrome.webview.postMessageWithAdditionalObjects({ id, command, args }, files);
+  });
+}
+chrome.webview.addEventListener("message", ({ data }) => {
+  const { resolve, reject } = waiting.get(data.id);
+  waiting.delete(data.id);
+  if ("error" in data) reject(data.error);
+  else resolve(data.result);
+});
+
 const $ = (id) => document.getElementById(id);
 const color = (name) => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
 
@@ -29,9 +46,9 @@ function showError(id, message) {
   $(id).hidden = !message;
 }
 
-async function attempt(command, args) {
+async function attempt(command, args, files) {
   try {
-    return await invoke(command, args);
+    return await invoke(command, args, files);
   } catch (error) {
     toast(String(error));
   }
@@ -168,11 +185,11 @@ async function refresh() {
 
 /* ---- adding sounds ---- */
 
-async function importPaths(paths) {
-  if (!paths?.length) return;
+async function importSounds(paths, files = []) {
+  if (!paths?.length && !files.length) return;
   $("add").disabled = $("empty-add").disabled = true;
   toast("Sesler ekleniyor");
-  const result = await attempt("import", { paths });
+  const result = await attempt("import", { paths }, files);
   $("add").disabled = $("empty-add").disabled = false;
   if (!result) return;
   const lines = result.added ? [`${result.added} ses eklendi`] : [];
@@ -180,14 +197,21 @@ async function importPaths(paths) {
   await refresh();
 }
 
-const pick = async () => importPaths(await attempt("pick_files"));
+const pick = async () => importSounds(await attempt("pick_files"));
 $("add").addEventListener("click", pick);
 $("empty-add").addEventListener("click", pick);
-listen("tauri://drag-enter", () => ($("drop").hidden = false));
-listen("tauri://drag-leave", () => ($("drop").hidden = true));
-listen("tauri://drag-drop", ({ payload }) => {
+// Without preventDefault the browser would open the file instead.
+addEventListener("dragover", (event) => {
+  event.preventDefault();
+  $("drop").hidden = !event.dataTransfer.types.includes("Files");
+});
+addEventListener("dragleave", (event) => {
+  if (!event.relatedTarget) $("drop").hidden = true;
+});
+addEventListener("drop", (event) => {
+  event.preventDefault();
   $("drop").hidden = true;
-  importPaths(payload.paths);
+  importSounds([], [...event.dataTransfer.files]);
 });
 $("search").addEventListener("input", renderPads);
 

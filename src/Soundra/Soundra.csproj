@@ -1,0 +1,35 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <RuntimeIdentifier>win-x64</RuntimeIdentifier>
+    <SelfContained>true</SelfContained>
+    <Version>0.2.0</Version>
+    <Product>Soundra</Product>
+    <Company>Soundra</Company>
+    <ApplicationIcon>icon.ico</ApplicationIcon>
+    <UseWindowsForms>true</UseWindowsForms>
+    <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <!-- Only the languages in use; and no folder names of this computer in the finished files. -->
+    <SatelliteResourceLanguages>tr</SatelliteResourceLanguages>
+    <PathMap>$(MSBuildProjectDirectory)=/</PathMap>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Concentus" Version="2.2.3" />
+    <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.4443.33" />
+    <PackageReference Include="NAudio.Wasapi" Version="3.4.0" />
+    <PackageReference Include="NAudio.WinMM" Version="3.4.0" />
+    <PackageReference Include="NVorbis" Version="0.10.5" />
+  </ItemGroup>
+  <ItemGroup>
+    <Content Include="..\..\ui\**" LinkBase="ui" CopyToOutputDirectory="PreserveNewest" />
+    <!-- build.ps1 makes this. Without it the program runs, but cannot connect a microphone. -->
+    <Content Include="..\..\build\soundra_apo.dll" Link="effect\soundra_apo.dll" CopyToOutputDirectory="PreserveNewest"
+             Condition="Exists('..\..\build\soundra_apo.dll')" />
+    <InternalsVisibleTo Include="Soundra.Tests" />
+  </ItemGroup>
+</Project>
